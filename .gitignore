@@ -1,0 +1,75 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+/dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+# uv.lock is committed on purpose (reproducible .venv)
+
+# Secrets (HF / W&B tokens); commit a .env.example instead
+.env
+.env.*
+!.env.example
+
+# Runs and large outputs (experiments/<date>_<name>/ hold config + logs + checkpoints)
+experiments/*
+!experiments/.gitkeep
+runs/
+wandb/
+*.pt
+*.pth
+*.ckpt
+events.out.tfevents.*
+MUJOCO_LOG.TXT
+*.mp4
+*.gif
+# Exported *.onnx policies are tracked via Git LFS (see .gitattributes), not ignored
+
+# Datasets and model caches (vision / VLA)
+data/
+datasets/
+.cache/
+hf_cache/
+
+# Cluster jobs (Marvin / SLURM)
+slurm-*.out
+slurm-*.err
+
+# ROS 2 build (also catch colcon run from the repo root by mistake)
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+/build/
+/install/
+/log/
+rosbag2_*/
+*.db3
+*.mcap
+
+# Firmware (ESP32: PlatformIO / ESP-IDF / micro-ROS)
+firmware/**/.pio/
+firmware/**/build/
+firmware/**/managed_components/
+firmware/**/sdkconfig.old
+
+# FreeCAD backups
+*.FCBak
+*.FCStd1
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# OS / editors
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/

@@ -1,0 +1,330 @@
+# -*- coding: utf-8 -*-
+"""
+SABRE v0.1 - parametric starter model for FreeCAD 0.21 / 1.x
+-----------------------------------------------------------------
+Run it in FreeCAD:  Macro -> Macros... -> (pick this file's folder) -> Execute
+It builds a new document and saves it as ~/sabre/cad/sabre.FCStd
+(an existing file is never overwritten; a timestamped name is used instead).
+
+Conventions (ROS REP 103): X forward, Y left, Z up. Units: mm, deg.
+Origin = centre of the wheel axle. The ground is at z = -wheel_d / 2.
+
+Every size lives in the spreadsheet "params". Change a value there,
+press Recompute (Ctrl+R) and the whole robot updates.
+All part sizes and masses are STARTING VALUES: replace them with the
+real numbers of the motors, battery, servos and board you buy.
+
+Each moving part (wheel, arm link) is its own Body whose origin sits on
+its joint axis, so CROSS can turn the bodies into URDF links and joints.
+"""
+
+import os
+import time
+
+import FreeCAD as App
+
+# ---------------------------------------------------------------- parameters
+# alias, value, note
+PARAMS = [
+    ("wheel_d",      "=65mm",   "wheel diameter"),
+    ("wheel_w",      "=26mm",   "wheel width"),
+    ("track",        "=150mm",  "distance between wheel centres (Y)"),
+    ("hub_d",        "=4mm",    "wheel hub hole (motor shaft)"),
+    ("body_d",       "=50mm",   "chassis depth (X)"),
+    ("body_w",       "=100mm",  "chassis width (Y)"),
+    ("body_h",       "=120mm",  "chassis height (Z)"),
+    ("body_z0",      "=-20mm",  "chassis bottom, relative to axle"),
+    ("wall",         "=2.4mm",  "wall thickness (3D print)"),
+    ("shaft_hole_d", "=8mm",    "hole in side walls for motor shafts"),
+    ("motor_d",      "=25mm",   "gear motor diameter"),
+    ("motor_l",      "=40mm",   "gear motor length inside chassis"),
+    ("shaft_d",      "=4mm",    "motor shaft diameter"),
+    ("bat_x",        "=35mm",   "battery X"),
+    ("bat_y",        "=70mm",   "battery Y"),
+    ("bat_z",        "=18mm",   "battery Z"),
+    ("board_x",      "=28mm",   "microcontroller board X"),
+    ("board_y",      "=55mm",   "microcontroller board Y"),
+    ("board_z",      "=10mm",   "microcontroller board Z"),
+    ("mast_s",       "=12mm",   "camera mast cross-section"),
+    ("mast_h",       "=60mm",   "camera mast height"),
+    ("cam_x",        "=15mm",   "camera X"),
+    ("cam_y",        "=30mm",   "camera Y"),
+    ("cam_z",        "=25mm",   "camera Z"),
+    ("srv_a",        "=22.5mm", "micro servo length"),
+    ("srv_b",        "=12.2mm", "micro servo width"),
+    ("srv_h",        "=22.7mm", "micro servo height (along shaft)"),
+    ("sh_x",         "=10mm",   "shoulder joint X"),
+    ("sh_z",         "=body_z0 + body_h - 15mm", "shoulder joint Z"),
+    ("arm_y0",       "=body_w / 2 + 1mm", "arm plane, inner face (Y)"),
+    ("arm_t",        "=4mm",    "arm plate thickness"),
+    ("arm_w",        "=12mm",   "arm plate width"),
+    ("l1",           "=60mm",   "upper arm length"),
+    ("l2",           "=50mm",   "forearm length"),
+    ("finger_l",     "=20mm",   "gripper finger length"),
+    ("q1",           "=35deg",  "shoulder angle (down from forward)"),
+    ("q2",           "=40deg",  "elbow angle (relative)"),
+]
+
+# body name, placeholder mass in grams, RGB colour, transparency
+BODIES = {
+    "chassis":        (60,  (0.85, 0.36, 0.19), 55),
+    "wheel_left":     (20,  (0.20, 0.20, 0.20), 0),
+    "wheel_right":    (20,  (0.20, 0.20, 0.20), 0),
+    "motor_left":     (95,  (0.55, 0.55, 0.58), 0),
+    "motor_right":    (95,  (0.55, 0.55, 0.58), 0),
+    "battery":        (70,  (0.22, 0.45, 0.80), 0),
+    "board":          (10,  (0.12, 0.55, 0.32), 0),
+    "camera":         (10,  (0.10, 0.10, 0.10), 0),
+    "shoulder_servo": (9,   (0.25, 0.35, 0.85), 0),
+    "arm_link1":      (5,   (0.80, 0.80, 0.80), 0),
+    "elbow_servo":    (9,   (0.25, 0.35, 0.85), 0),
+    "arm_link2":      (5,   (0.80, 0.80, 0.80), 0),
+    "gripper":        (6,   (0.90, 0.75, 0.20), 0),
+}
+
+ERRORS = []
+
+
+# ---------------------------------------------------------------- helpers
+def expr(obj, prop, e):
+    """Bind a property to an expression; collect errors instead of stopping."""
+    try:
+        obj.setExpression(prop, e)
+    except Exception as ex:  # noqa: BLE001
+        ERRORS.append("%s.%s = %s -> %s" % (obj.Name, prop, e, ex))
+
+
+def p(alias):
+    return "params." + alias
+
+
+ROT_Y_AXIS = App.Rotation(App.Vector(1, 0, 0), -90)  # local Z -> +Y (axles)
+ROT_X_AXIS = App.Rotation(App.Vector(0, 1, 0), 90)   # local Z -> +X (lens)
+
+
+def feature(body, kind, name, dims, base, rot=None):
+    """Add a PartDesign primitive to a body.
+
+    kind: AdditiveBox, SubtractiveBox, AdditiveCylinder, SubtractiveCylinder
+    dims: {property: expression}  (Box: Length=X, Width=Y, Height=Z;
+                                  Cylinder: Radius, Height along local Z)
+    base: {"x"|"y"|"z": expression} for the feature's placement in the body.
+    """
+    f = body.newObject("PartDesign::" + kind, name)
+    try:
+        f.MapMode = "Deactivated"
+    except Exception:  # noqa: BLE001
+        pass
+    f.Placement = App.Placement(App.Vector(0, 0, 0),
+                                rot if rot is not None else App.Rotation())
+    for prop, e in dims.items():
+        expr(f, prop, e)
+    for axis, e in base.items():
+        expr(f, "Placement.Base." + axis, e)
+    return f
+
+
+def make_body(doc, name):
+    body = doc.addObject("PartDesign::Body", name)
+    mass, _, _ = BODIES[name]
+    body.addProperty("App::PropertyFloat", "Mass_g", "Robot",
+                     "Placeholder mass in grams - replace with the real value")
+    body.Mass_g = float(mass)
+    return body
+
+
+def place_body(body, base, angle_expr=None):
+    """Place a whole body; optional rotation about +Y (arm pitch)."""
+    if angle_expr is not None:
+        # start from a non-zero angle so the Y axis is kept
+        body.Placement = App.Placement(App.Vector(0, 0, 0),
+                                       App.Rotation(App.Vector(0, 1, 0), 30))
+        expr(body, "Placement.Rotation.Angle", angle_expr)
+    for axis, e in base.items():
+        expr(body, "Placement.Base." + axis, e)
+
+
+# ---------------------------------------------------------------- build
+def build():
+    doc = App.newDocument("sabre")
+
+    # Spreadsheet with every dimension
+    sheet = doc.addObject("Spreadsheet::Sheet", "params")
+    sheet.set("A1", "alias")
+    sheet.set("B1", "value")
+    sheet.set("C1", "note")
+    for i, (alias, value, note) in enumerate(PARAMS, start=2):
+        sheet.set("A%d" % i, alias)
+        sheet.set("B%d" % i, value)
+        sheet.set("C%d" % i, note)
+        sheet.setAlias("B%d" % i, alias)
+    doc.recompute()
+
+    half_inner = "(%s / 2 - %s)" % (p("body_w"), p("wall"))
+    top = "(%s + %s)" % (p("body_z0"), p("body_h"))
+
+    # --- chassis: closed shell + shaft holes + shoulder hole + camera mast
+    ch = make_body(doc, "chassis")
+    feature(ch, "AdditiveBox", "Shell",
+            {"Length": p("body_d"), "Width": p("body_w"), "Height": p("body_h")},
+            {"x": "-" + p("body_d") + " / 2", "y": "-" + p("body_w") + " / 2",
+             "z": p("body_z0")})
+    feature(ch, "SubtractiveBox", "Cavity",
+            {"Length": p("body_d") + " - 2 * " + p("wall"),
+             "Width": p("body_w") + " - 2 * " + p("wall"),
+             "Height": p("body_h") + " - 2 * " + p("wall")},
+            {"x": "-" + p("body_d") + " / 2 + " + p("wall"),
+             "y": "-" + p("body_w") + " / 2 + " + p("wall"),
+             "z": p("body_z0") + " + " + p("wall")})
+    feature(ch, "SubtractiveCylinder", "ShaftHoles",
+            {"Radius": p("shaft_hole_d") + " / 2",
+             "Height": p("body_w") + " + 2mm"},
+            {"y": "-" + p("body_w") + " / 2 - 1mm"}, ROT_Y_AXIS)
+    feature(ch, "SubtractiveCylinder", "ShoulderHole",
+            {"Radius": "3mm", "Height": p("wall") + " + 2mm"},
+            {"x": p("sh_x"), "y": half_inner + " - 1mm", "z": p("sh_z")},
+            ROT_Y_AXIS)
+    feature(ch, "AdditiveBox", "Mast",
+            {"Length": p("mast_s"), "Width": p("mast_s"),
+             "Height": p("mast_h") + " + 1mm"},
+            {"x": "-" + p("mast_s") + " / 2", "y": "-" + p("mast_s") + " / 2",
+             "z": top + " - 1mm"})
+
+    # --- wheels: body origin = wheel centre (joint axis)
+    for name, sign in (("wheel_left", ""), ("wheel_right", "-")):
+        w = make_body(doc, name)
+        place_body(w, {"y": sign + p("track") + " / 2"})
+        feature(w, "AdditiveCylinder", "Tyre",
+                {"Radius": p("wheel_d") + " / 2", "Height": p("wheel_w")},
+                {"y": "-" + p("wheel_w") + " / 2"}, ROT_Y_AXIS)
+        feature(w, "SubtractiveCylinder", "Hub",
+                {"Radius": p("hub_d") + " / 2", "Height": p("wheel_w") + " + 2mm"},
+                {"y": "-" + p("wheel_w") + " / 2 - 1mm"}, ROT_Y_AXIS)
+
+    # --- motors with shafts (inside the chassis, on the axle)
+    shaft_len = "(%s / 2 - %s)" % (p("track"), half_inner)
+    m = make_body(doc, "motor_left")
+    feature(m, "AdditiveCylinder", "Can",
+            {"Radius": p("motor_d") + " / 2", "Height": p("motor_l")},
+            {"y": half_inner + " - " + p("motor_l")}, ROT_Y_AXIS)
+    feature(m, "AdditiveCylinder", "Shaft",
+            {"Radius": p("shaft_d") + " / 2", "Height": shaft_len},
+            {"y": half_inner}, ROT_Y_AXIS)
+    m = make_body(doc, "motor_right")
+    feature(m, "AdditiveCylinder", "Can",
+            {"Radius": p("motor_d") + " / 2", "Height": p("motor_l")},
+            {"y": "-" + half_inner}, ROT_Y_AXIS)
+    feature(m, "AdditiveCylinder", "Shaft",
+            {"Radius": p("shaft_d") + " / 2", "Height": shaft_len},
+            {"y": "-" + p("track") + " / 2"}, ROT_Y_AXIS)
+
+    # --- battery above the motors, board above the battery
+    b = make_body(doc, "battery")
+    feature(b, "AdditiveBox", "Pack",
+            {"Length": p("bat_x"), "Width": p("bat_y"), "Height": p("bat_z")},
+            {"x": "-" + p("bat_x") + " / 2", "y": "-" + p("bat_y") + " / 2",
+             "z": p("motor_d") + " / 2 + 2mm"})
+    b = make_body(doc, "board")
+    feature(b, "AdditiveBox", "PCB",
+            {"Length": p("board_x"), "Width": p("board_y"), "Height": p("board_z")},
+            {"x": "-" + p("board_x") + " / 2", "y": "-" + p("board_y") + " / 2",
+             "z": p("motor_d") + " / 2 + " + p("bat_z") + " + 4mm"})
+
+    # --- camera on top of the mast, looking forward (+X)
+    c = make_body(doc, "camera")
+    cam_z0 = "%s + %s - %s" % (top, p("mast_h"), p("cam_z"))
+    feature(c, "AdditiveBox", "Housing",
+            {"Length": p("cam_x"), "Width": p("cam_y"), "Height": p("cam_z")},
+            {"x": p("mast_s") + " / 2", "y": "-" + p("cam_y") + " / 2",
+             "z": cam_z0})
+    feature(c, "AdditiveCylinder", "Lens",
+            {"Radius": "4mm", "Height": "4mm"},
+            {"x": p("mast_s") + " / 2 + " + p("cam_x"),
+             "z": cam_z0 + " + " + p("cam_z") + " / 2"}, ROT_X_AXIS)
+
+    # --- shoulder servo inside the chassis, shaft out through the left wall
+    s = make_body(doc, "shoulder_servo")
+    feature(s, "AdditiveBox", "Case",
+            {"Length": p("srv_a"), "Width": p("srv_h"), "Height": p("srv_b")},
+            {"x": p("sh_x") + " - " + p("srv_a") + " / 2",
+             "y": half_inner + " - " + p("srv_h"),
+             "z": p("sh_z") + " - " + p("srv_b") + " / 2"})
+
+    # --- arm: body origins on the joint axes, pitch about +Y
+    shoulder = {"x": p("sh_x"), "y": p("arm_y0"), "z": p("sh_z")}
+    elbow_x = "%s + %s * cos(%s)" % (p("sh_x"), p("l1"), p("q1"))
+    elbow_z = "%s - %s * sin(%s)" % (p("sh_z"), p("l1"), p("q1"))
+    q12 = "(%s + %s)" % (p("q1"), p("q2"))
+
+    a1 = make_body(doc, "arm_link1")
+    place_body(a1, shoulder, p("q1"))
+    feature(a1, "AdditiveBox", "Plate",
+            {"Length": p("l1"), "Width": p("arm_t"), "Height": p("arm_w")},
+            {"z": "-" + p("arm_w") + " / 2"})
+
+    es = make_body(doc, "elbow_servo")
+    place_body(es, shoulder, p("q1"))
+    feature(es, "AdditiveBox", "Case",
+            {"Length": p("srv_a"), "Width": p("srv_b"), "Height": p("srv_h")},
+            {"x": p("l1") + " - " + p("srv_a") + " / 2",
+             "y": "2 * " + p("arm_t"),
+             "z": "-" + p("srv_h") + " / 2"})
+
+    a2 = make_body(doc, "arm_link2")
+    place_body(a2, {"x": elbow_x, "y": p("arm_y0") + " + " + p("arm_t"),
+                    "z": elbow_z}, q12)
+    feature(a2, "AdditiveBox", "Plate",
+            {"Length": p("l2"), "Width": p("arm_t"), "Height": p("arm_w")},
+            {"z": "-" + p("arm_w") + " / 2"})
+
+    g = make_body(doc, "gripper")
+    wrist_x = "%s + %s * cos(%s)" % (elbow_x, p("l2"), q12)
+    wrist_z = "%s - %s * sin(%s)" % (elbow_z, p("l2"), q12)
+    place_body(g, {"x": wrist_x, "y": p("arm_y0") + " + " + p("arm_t"),
+                   "z": wrist_z}, q12)
+    feature(g, "AdditiveBox", "Palm",
+            {"Length": "6mm", "Width": p("arm_t"), "Height": p("arm_w") + " + 12mm"},
+            {"z": "-(" + p("arm_w") + " + 12mm) / 2"})
+    feature(g, "AdditiveBox", "FingerTop",
+            {"Length": "6mm + " + p("finger_l"), "Width": p("arm_t"), "Height": "3mm"},
+            {"z": p("arm_w") + " / 2 + 3mm"})
+    feature(g, "AdditiveBox", "FingerBottom",
+            {"Length": "6mm + " + p("finger_l"), "Width": p("arm_t"), "Height": "3mm"},
+            {"z": "-" + p("arm_w") + " / 2 - 6mm"})
+
+    doc.recompute()
+
+    # --- colours (GUI only)
+    if App.GuiUp:
+        import FreeCADGui as Gui
+        for name, (_, rgb, transp) in BODIES.items():
+            vo = doc.getObject(name).ViewObject
+            vo.ShapeColor = rgb
+            vo.Transparency = transp
+        view = Gui.activeDocument().activeView()
+        view.viewIsometric()
+        Gui.SendMsgToActiveView("ViewFit")
+
+    # --- report
+    total = sum(doc.getObject(n).Mass_g for n in BODIES)
+    App.Console.PrintMessage("SABRE: %d bodies, placeholder mass %.0f g\n"
+                             % (len(BODIES), total))
+    bad = [o.Name for o in doc.Objects
+           if "Invalid" in o.State or "Error" in o.State]
+    for e in ERRORS:
+        App.Console.PrintError("Expression error: " + e + "\n")
+    if bad:
+        App.Console.PrintError("Objects with errors: " + ", ".join(bad) + "\n")
+
+    # --- save without overwriting
+    folder = os.path.expanduser("~/sabre/cad")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "sabre.FCStd")
+    if os.path.exists(path):
+        path = os.path.join(folder, time.strftime("sabre_%Y%m%d_%H%M%S.FCStd"))
+    doc.saveAs(path)
+    App.Console.PrintMessage("Saved: %s\n" % path)
+    return doc
+
+
+build()

@@ -1,0 +1,27 @@
+{
+  "outputStyle": "Learning",
+  "permissions": {
+    "allow": [
+      "Bash(git status)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(pytest:*)",
+      "Bash(uv run pytest:*)",
+      "Bash(uv run ruff:*)",
+      "Bash(ruff check:*)"
+    ],
+    "ask": [
+      "Bash(git commit:*)",
+      "Bash(uv add:*)",
+      "Bash(uv pip install:*)",
+      "Bash(python scripts/train:*)",
+      "Bash(uv run python scripts/train:*)"
+    ],
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(rm -rf:*)",
+      "Bash(sudo:*)"
+    ]
+  }
+}
