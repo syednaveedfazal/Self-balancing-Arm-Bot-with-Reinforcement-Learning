@@ -1,0 +1,91 @@
+<mujoco model="sabre">
+  <!--
+    SABRE v0.1, built by hand from cad/sabre_model.FCMacro (mm and g converted to m and kg).
+    Frames follow REP 103: X forward, Y left, Z up. The base origin is the wheel axle centre.
+    Masses come from the macro's BODIES table and are placeholders. Torque limits, damping,
+    armature and servo gains are guesses until the real motors are chosen.
+  -->
+  <compiler angle="radian"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
+  <statistic center="0 0 0.1" extent="0.4"/>
+
+  <default>
+    <!-- Parts mounted inside the chassis: they add mass but never touch anything. -->
+    <default class="internal">
+      <geom contype="0" conaffinity="0"/>
+    </default>
+    <default class="wheel">
+      <joint type="hinge" axis="0 1 0" damping="0.001"/>
+      <geom type="cylinder" fromto="0 -0.013 0  0 0.013 0" size="0.0325" mass="0.02" rgba="0.2 0.2 0.2 1"/>
+      <motor ctrlrange="-0.15 0.15"/>
+    </default>
+    <default class="arm">
+      <joint type="hinge" axis="0 1 0" damping="0.03" armature="0.0001"/>
+      <geom type="box" rgba="0.8 0.8 0.8 1"/>
+      <position kp="2" forcerange="-0.15 0.15"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.85 0.85 0.85" rgb2="0.7 0.7 0.7" width="256" height="256"/>
+    <material name="grid" texture="grid" texrepeat="20 20"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3"/>
+    <geom name="floor" type="plane" size="2 2 0.1" material="grid"/>
+
+    <body name="base" pos="0 0 0.0325">
+      <freejoint name="base_free"/>
+
+      <!-- Chassis (60 g), split between shell and mast by volume -->
+      <geom name="shell" type="box" pos="0 0 0.04" size="0.025 0.05 0.06" mass="0.0554" shellinertia="true" rgba="0.85 0.36 0.19 0.45"/>
+      <geom name="mast" type="box" pos="0 0 0.13" size="0.006 0.006 0.03" mass="0.0046" rgba="0.85 0.36 0.19 1"/>
+
+      <geom name="motor_left" class="internal" type="cylinder" fromto="0 0.0076 0  0 0.0476 0" size="0.0125" mass="0.0935" rgba="0.55 0.55 0.58 1"/>
+      <geom name="shaft_left" class="internal" type="cylinder" fromto="0 0.0476 0  0 0.075 0" size="0.002" mass="0.0015" rgba="0.55 0.55 0.58 1"/>
+      <geom name="motor_right" class="internal" type="cylinder" fromto="0 -0.0076 0  0 -0.0476 0" size="0.0125" mass="0.0935" rgba="0.55 0.55 0.58 1"/>
+      <geom name="shaft_right" class="internal" type="cylinder" fromto="0 -0.0476 0  0 -0.075 0" size="0.002" mass="0.0015" rgba="0.55 0.55 0.58 1"/>
+      <geom name="battery" class="internal" type="box" pos="0 0 0.0235" size="0.0175 0.035 0.009" mass="0.07" rgba="0.22 0.45 0.8 1"/>
+      <geom name="board" class="internal" type="box" pos="0 0 0.0395" size="0.014 0.0275 0.005" mass="0.01" rgba="0.12 0.55 0.32 1"/>
+      <geom name="shoulder_servo" class="internal" type="box" pos="0.01 0.03625 0.085" size="0.01125 0.01135 0.0061" mass="0.009" rgba="0.25 0.35 0.85 1"/>
+
+      <geom name="camera_housing" type="box" pos="0.0135 0 0.1475" size="0.0075 0.015 0.0125" mass="0.0098" rgba="0.1 0.1 0.1 1"/>
+      <geom name="camera_lens" type="cylinder" fromto="0.021 0 0.1475  0.025 0 0.1475" size="0.004" mass="0.0002" rgba="0.1 0.1 0.1 1"/>
+      <!-- MuJoCo cameras look along their own -Z, so these axes point it along +X. -->
+      <camera name="front" pos="0.026 0 0.1475" xyaxes="0 -1 0  0 0 1"/>
+
+      <body name="wheel_left" pos="0 0.075 0" childclass="wheel">
+        <joint name="wheel_left"/>
+        <geom name="wheel_left"/>
+      </body>
+      <body name="wheel_right" pos="0 -0.075 0" childclass="wheel">
+        <joint name="wheel_right"/>
+        <geom name="wheel_right"/>
+      </body>
+
+      <!-- Arm: joint angle 0 is the CAD pose (35 deg shoulder, 40 deg elbow); positive = down. -->
+      <!-- The shoulder stops at 0.5 rad because the elbow servo hits the left wheel at 0.54. -->
+      <body name="upper_arm" pos="0.01 0.051 0.085" euler="0 0.6109 0" childclass="arm">
+        <joint name="shoulder" range="-1.57 0.5"/>
+        <geom name="arm_link1" pos="0.03 0.002 0" size="0.03 0.002 0.006" mass="0.005"/>
+        <geom name="elbow_servo" pos="0.06 0.0141 0" size="0.01125 0.0061 0.01135" mass="0.009" rgba="0.25 0.35 0.85 1"/>
+
+        <body name="forearm" pos="0.06 0.004 0" euler="0 0.6981 0">
+          <joint name="elbow" range="-1.57 1.57"/>
+          <geom name="arm_link2" pos="0.025 0.002 0" size="0.025 0.002 0.006" mass="0.005"/>
+          <geom name="palm" pos="0.053 0.002 0" size="0.003 0.002 0.012" mass="0.0032" rgba="0.9 0.75 0.2 1"/>
+          <geom name="finger_top" pos="0.066 0.002 0.0105" size="0.01 0.002 0.0015" mass="0.0014" rgba="0.9 0.75 0.2 1"/>
+          <geom name="finger_bottom" pos="0.066 0.002 -0.0105" size="0.01 0.002 0.0015" mass="0.0014" rgba="0.9 0.75 0.2 1"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <motor name="wheel_left" class="wheel" joint="wheel_left"/>
+    <motor name="wheel_right" class="wheel" joint="wheel_right"/>
+    <position name="shoulder" class="arm" joint="shoulder" ctrlrange="-1.57 0.5"/>
+    <position name="elbow" class="arm" joint="elbow" ctrlrange="-1.57 1.57"/>
+  </actuator>
+</mujoco>
