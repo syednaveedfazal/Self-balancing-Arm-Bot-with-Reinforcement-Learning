@@ -16,6 +16,7 @@ def test_pendulum_falls_from_tilted_start() -> None:
     data = mujoco.MjData(model)
 
     start_pitch = data.qpos[0]
-    mujoco.mj_step(model, data)
-    end_pitch = data.qpos[0]
-    assert end_pitch > start_pitch, f"Pendulum did not fall: start={start_pitch}, end={end_pitch}"
+    for _ in range(round(0.5 / model.opt.timestep)):
+        mujoco.mj_step(model, data)
+
+    assert data.qpos[0] > 2 * start_pitch

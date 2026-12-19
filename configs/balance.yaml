@@ -1,0 +1,32 @@
+# Balance task, version 1: both wheels get the same torque, the arm holds its CAD pose.
+# SI units (m, kg, s, rad, N m).
+seed: 0
+
+env:
+  model_path: description/mjcf/sabre.xml
+  frame_skip: 5            # 5 physics steps of 0.002 s = one action every 0.01 s (100 Hz)
+  episode_seconds: 10.0
+  torque_limit: 0.06       # per wheel; about 0.066 is where the tyres start to slip (friction 1)
+  balance_pitch: -0.21     # lean at which the centre of mass is above the axle
+  max_lean: 0.3            # end the episode beyond this; the gripper reaches the floor at 0.31
+  reset_lean_noise: 0.05
+  reward:
+    alive: 1.0
+    lean: 5.0
+    velocity: 0.1
+    action: 0.01
+
+ppo:
+  total_steps: 1_000_000
+  n_envs: 8
+  n_steps: 512             # per env, so one batch is 8 * 512 = 4096 transitions
+  epochs: 10
+  minibatch_size: 256
+  learning_rate: 3.0e-4
+  gamma: 0.99              # looks about 1 / (1 - gamma) = 100 steps = 1 s ahead
+  gae_lambda: 0.95
+  clip_range: 0.2
+  value_coef: 0.5
+  entropy_coef: 0.0
+  max_grad_norm: 0.5
+  hidden_sizes: [64, 64]
