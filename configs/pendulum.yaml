@@ -1,0 +1,18 @@
+# Practice task: if PPO cannot solve this, the bug is in PPO and not in SABRE.
+seed: 0
+env_id: InvertedPendulum-v5   # an episode ends at 1000 steps, which is a perfect score
+
+ppo:
+  total_steps: 300_000
+  n_envs: 8
+  n_steps: 512
+  epochs: 10
+  minibatch_size: 256
+  learning_rate: 3.0e-4
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  value_coef: 0.5
+  entropy_coef: 0.0
+  max_grad_norm: 0.5
+  hidden_sizes: [64, 64]
