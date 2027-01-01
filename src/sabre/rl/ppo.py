@@ -48,8 +48,21 @@ def clipped_policy_loss(
 
 def total_loss(net: ActorCritic, batch: Batch, config: dict[str, Any]) -> torch.Tensor:
     """Return policy loss + value loss - entropy bonus as one number."""
-    # TODO(human): compute the three parts and combine them.
-    raise NotImplementedError("write total_loss")
+    dist = net.distribution(batch.obs)
+    new_log_probs = dist.log_prob(batch.actions).sum(-1)
+    entropy = dist.entropy().sum(-1)
+    values = net.value(batch.obs)
+
+    policy_loss = clipped_policy_loss(
+        new_log_probs,
+        batch.log_probs,
+        batch.advantages,
+        config["clip_range"],
+    )
+    value_loss = (values - batch.targets).pow(2).mean()
+
+    entropy_bonus = entropy.mean()
+    return policy_loss + config["value_coef"] * value_loss - config["entropy_coef"] * entropy_bonus
 
 
 def update(
